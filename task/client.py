@@ -17,18 +17,53 @@ class DialClient:
             api_key: str,
             tools: list[BaseTool] | None = None
     ):
-        #TODO:
-        # 1. If not api_key then raise error
-        # 2. Add `self.__endpoint` with formatted `endpoint` with model (model=deployment_name):
-        #   - f"{endpoint}/openai/deployments/{deployment_name}/chat/completions"
-        # 3. Add `self.__api_key`
-        # 4. Prepare tools dict where key will be tool name and value will
-        # 5. Prepare tools list with tool schemas
-        # 6. Optional: print endpoint and tools schemas
-        raise NotImplementedError()
+        if not api_key:
+            raise ValueError("API key is required")
+        
+        self.__endpoint = f"{endpoint}/openai/deployments/{deployment_name}/chat/completions"
+        self.__api_key = api_key
+        self.__tools_dict = {tool.name: tool for tool in tools} if tools else []
+        self._tools = [tool.schema for tool in tools] if tools else []
+        print(f"Endpoint: {self.__endpoint}")
+        print(f"Tools: {json.dumps(self._tools, indent=2)}")
 
 
     def get_completion(self, messages: list[Message], print_request: bool = True) -> Message:
+        headers = {
+            "api-key": self.__api_key,
+            "Content-Type": "application/json"
+        }
+        request_data = {
+            "messages": [msg.to_dict() for msg in messages],
+            "tools": self._tools
+        }
+        if print_request:
+            print(f"REQUEST:\n{json.dumps(request_data, indent=2)}\n{'='*50}")
+        
+        response = requests.post(
+            url=self.__endpoint,
+            headers=headers,
+            json=request_data
+        )
+        if response.status_code == 200:
+            response_json = response.json()
+            choice = response_json["choices"][0]
+            print(f"RESPONSE CHOICE:\n{json.dumps(choice, indent=2)}\n{'='*50}")
+            message_data = choice["message"]
+            content = message_data.get("content", "")
+            tool_calls = message_data.get("tool_calls", [])
+            ai_response = Message(
+                role=Role.ASSISTANT,
+                content=content,
+                tool_calls=tool_calls
+            )
+            if choice.get("finish_reason") == "tool_calls":
+                messages.append(ai_response)
+                tool_messages = self._process_tool_calls(tool_calls)
+                messages.extend(tool_messages)
+                return self.get_completion(messages, print_request=False)
+            else:
+                return ai_response
         #TODO:
         # 1. create `headers` dict with:
         #   - "api-key": self._api_key
@@ -58,13 +93,25 @@ class DialClient:
         #           - make recursive call (return `get_completion` with `messages` and `print_request`)
         #       No: return `ai_response` (final assistant response)
         # Otherwise raise exception
-        raise NotImplementedError()
+        # raise NotImplementedError()
 
 
     def _process_tool_calls(self, tool_calls: list[dict[str, Any]]) -> list[Message]:
         """Process tool calls and add results to messages."""
         tool_messages = []
         for tool_call in tool_calls:
+            tool_call_id = tool_call.get("id")
+            function = tool_call.get("function", {})
+            function_name = function.get("name")
+            arguments = json.loads(function.get("arguments", "{}"))
+            tool_execution_result = self._call_tool(function_name, arguments)
+            tool_messages.append(Message(
+                role=Role.TOOL,
+                name=function_name,
+                tool_call_id=tool_call_id,
+                content=tool_execution_result
+            ))
+            print(f"FUNCTION '{function_name}'\n{tool_execution_result}\n{'-'*50}")
             #TODO:
             # 1. Get `id` from `tool_call` and assign to `tool_call_id` variable
             # 2. Get `function` from `tool_call` and assign to `function` variable
@@ -83,11 +130,16 @@ class DialClient:
             #      between Assistant message `tool_calls[i][id]` and message in history.
             #      In case if no Tool message presented in history (no message at all or with different tool_call_id),
             #      then LLM with answer with Error (that not find tool message with specified id).
-            raise NotImplementedError()
+            # raise NotImplementedError()
 
         return tool_messages
 
     def _call_tool(self, function_name: str, arguments: dict[str, Any]) -> str:
+        tool = self.__tools_dict.get(function_name)
+        if tool:
+            return tool.execute(arguments)
+        else:
+            return f"Unknown function: {function_name}"
         #TODO:
         # Get tool from `__tools_dict`, id present then return executed result, otherwise return `f"Unknown function: {function_name}"`
-        raise NotImplementedError()
+        # raise NotImplementedError()

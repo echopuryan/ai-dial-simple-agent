@@ -12,21 +12,58 @@ from task.tools.users.search_users_tool import SearchUsersTool
 from task.tools.users.update_user_tool import UpdateUserTool
 from task.tools.users.user_client import UserClient
 from task.tools.web_search import WebSearchTool
+from dotenv import load_dotenv
+
+# Load variables from .env file into environment
+load_dotenv()
 
 DIAL_ENDPOINT = "https://ai-proxy.lab.epam.com"
 API_KEY = os.getenv('DIAL_API_KEY')
 
 def main():
-    #TODO:
-    # 1. Create UserClient
-    # 2. Create DialClient with all tools (WebSearchTool, GetUserByIdTool, SearchUsersTool, CreateUserTool, UpdateUserTool, DeleteUserTool)
-    # 3. Create Conversation and add there first System message with SYSTEM_PROMPT (you need to write it in task.prompts#SYSTEM_PROMPT)
-    # 4. Run infinite loop and in loop and:
-    #    - get user input from terminal (`input("> ").strip()`)
-    #    - Add User message to Conversation
-    #    - Call DialClient with conversation history
-    #    - Add Assistant message to Conversation and print its content
-    raise NotImplementedError()
+    userClient = UserClient()
+
+    dialClient = DialClient(
+        endpoint=DIAL_ENDPOINT,
+        deployment_name="gemini-2.5-pro",
+        api_key=API_KEY,
+        tools=[
+            WebSearchTool(api_key=API_KEY, endpoint=DIAL_ENDPOINT),
+            GetUserByIdTool(user_client=userClient),
+            SearchUsersTool(user_client=userClient),
+            CreateUserTool(user_client=userClient),
+            UpdateUserTool(user_client=userClient),
+            DeleteUserTool(user_client=userClient)
+        ]
+    )
+
+    conversation = Conversation()
+    conversation.add_message(
+        Message(
+            role=Role.SYSTEM, 
+            content=SYSTEM_PROMPT
+        )
+    )
+
+    while True:
+        user_input = input("> ").strip()
+        conversation.add_message(
+            Message(
+                role=Role.USER,
+                content=user_input
+            )
+        )
+
+        assistant_response = dialClient.get_completion(conversation.get_messages())
+        conversation.add_message(
+            Message(
+                role=Role.ASSISTANT,
+                content=assistant_response.content
+            )
+        )
+
+        print("\n" + assistant_response.content)
+
 
 
 main()
